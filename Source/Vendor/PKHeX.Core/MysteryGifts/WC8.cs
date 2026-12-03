@@ -35,7 +35,7 @@ public sealed class WC8(Memory<byte> raw) : DataMysteryGift(raw), ILangNick, INa
     public bool CanBeReceivedByVersion(GameVersion version) => RestrictVersion switch
     {
         0 when !IsEntity => true, // Whatever, essentially unrestricted for SW/SH receipt. No Entity gifts are 0.
-        1 => version is GameVersion.SW,
+        1 => version is GameVersion.SW || (version is GameVersion.FRX && OriginGame is (byte)GameVersion.FRX),
         2 => version is GameVersion.SH,
         3 => version is GameVersion.SW or GameVersion.SH,
         _ => throw new ArgumentOutOfRangeException(nameof(RestrictVersion), RestrictVersion, null),
@@ -525,6 +525,12 @@ public sealed class WC8(Memory<byte> raw) : DataMysteryGift(raw), ILangNick, INa
             }
         }
 
+        if (Version is GameVersion.FRX) // HOME Celebi (temp workaround)
+        {
+            pk.Version = GameVersion.SW;
+            pk.MetLocation = LocationsHOME.SWFR;
+        }
+
         pk.ResetPartyStats();
         pk.RefreshChecksum();
         return pk;
@@ -655,7 +661,25 @@ public sealed class WC8(Memory<byte> raw) : DataMysteryGift(raw), ILangNick, INa
 
             var OT = GetOT(pk.Language); // May not be guaranteed to work.
             if (!string.IsNullOrEmpty(OT) && OT != pk.OriginalTrainerName) return false;
-            if (OriginGame != 0 && (GameVersion)OriginGame != pk.Version) return false;
+
+            if ((GameVersion)OriginGame is GameVersion.FRX) // HOME Celebi (temp workaround)
+            {
+                if (pk is PK8)
+                {
+                    if (!(pk.Version is GameVersion.SW && pk.MetLocation == LocationsHOME.SWFR))
+                        return false;
+                }
+                else
+                {
+                    if (!(pk.Version is GameVersion.FRX && pk.MetLocation == LocationsHOME.VirtualConsole3))
+                        return false;
+                }
+            }
+            else if (OriginGame != 0 && (GameVersion)OriginGame != pk.Version)
+            {
+                return false;
+            }
+
             if (EncryptionConstant != 0)
             {
                 if (EncryptionConstant != pk.EncryptionConstant)
@@ -710,7 +734,11 @@ public sealed class WC8(Memory<byte> raw) : DataMysteryGift(raw), ILangNick, INa
         {
             if (!shinyType.IsValid(pk)) return false;
             if (!IsMatchEggLocationInternal(pk)) return false;
-            if (Location != pk.MetLocation) return false;
+            if (Location != pk.MetLocation)
+            {
+                if ((GameVersion)OriginGame is not GameVersion.FRX) // HOME Celebi (temp workaround)
+                    return false;
+            }
         }
 
         if (MetLevel != 0 && MetLevel != pk.MetLevel) return false;

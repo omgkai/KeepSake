@@ -7,7 +7,7 @@ namespace PKHeX.Core;
 /// <summary>
 /// Generation 3 <see cref="SaveFile"/> object.
 /// </summary>
-public abstract class SAV3 : SaveFile, ILangDeviantSave, IEventFlag37, IBoxDetailName, IBoxDetailWallpaper, IDaycareStorage, IDaycareEggState, IDaycareExperience
+public abstract class SAV3 : SaveFile, ILangDeviantSave, IEventFlag37, IBoxDetailName, IBoxDetailWallpaper, IDaycareStorage, IDaycareEggState, IDaycareExperience, IGiftRibbons
 {
     protected internal sealed override string ShortSummary => $"{OT} ({Version}) - {PlayTimeString}";
     public sealed override string Extension => ".sav";
@@ -334,17 +334,29 @@ public abstract class SAV3 : SaveFile, ILangDeviantSave, IEventFlag37, IBoxDetai
 
     public static bool IsMail(int itemID) => (uint)(itemID - 121) <= (132 - 121);
 
-    protected sealed override void SetPartyValues(PKM pk, bool isParty)
+    protected sealed override EntityWriteChanges ConditionForSlot(PKM pk, bool isParty)
     {
+        var changes = base.ConditionForSlot(pk, isParty);
         if (pk is not PK3 p3)
-            return;
+            return changes;
 
         // If no mail ID is set, ensure it is set to 0xFF for party and 0x00 for box format.
         // Box format doesn't store this value, but set it anyway for clarity.
         if (!IsMail(p3.HeldItem))
-            p3.HeldMailID = isParty ? (sbyte)-1 : (sbyte)0;
+        {
+            sbyte expect = isParty ? (sbyte)-1 : (sbyte)0;
+            if (p3.HeldMailID != expect)
+            {
+                p3.HeldMailID = expect;
+                changes |= EntityWriteChanges.SlotFormatAdjusted;
+            }
+        }
 
-        base.SetPartyValues(pk, isParty);
+        // Gen 3 heals move PP when depositing into a PC Box.
+        if (!isParty)
+            changes |= HealPPForBox(pk);
+
+        return changes;
     }
 
     public sealed override string OT
@@ -652,20 +664,6 @@ public abstract class SAV3 : SaveFile, ILangDeviantSave, IEventFlag37, IBoxDetai
 
     public Span<byte> GiftRibbons => LargeBlock.GiftRibbons;
 
-    public void GiftRibbonsImport(ReadOnlySpan<byte> trade)
-    {
-        const int maxRibbonValue = 64;
-        var self = GiftRibbons;
-        for (int i = 0; i < GiftRibbons.Length; i++)
-        {
-            // ruby doesn't sanity check against 64, but emerald does.
-            // just do it for all games to ensure "legal" values only import.
-            if (self[i] == 0 && trade[i] != 0 && trade[i] < maxRibbonValue)
-                self[i] = trade[i];
-        }
-    }
-
-    public void GiftRibbonsClear() => GiftRibbons.Clear();
     private int ExternalEventData => LargeBlock.ExternalEventData;
     protected int ExternalEventFlags => ExternalEventData + 0x14;
 
