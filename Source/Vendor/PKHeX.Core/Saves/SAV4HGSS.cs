@@ -12,6 +12,7 @@ public sealed class SAV4HGSS : SAV4, IBoxDetailName, IBoxDetailWallpaper
     public SAV4HGSS() : base(GeneralSize, StorageSize)
     {
         Initialize();
+        Version = GameVersion.HGSS;
         Mystery = new MysteryBlock4HGSS(this, GeneralBuffer.Slice(OffsetMystery, MysteryBlock4HGSS.Size));
         Dex = new Zukan4(this, GeneralBuffer[PokeDex..]);
     }
@@ -46,11 +47,7 @@ public sealed class SAV4HGSS : SAV4, IBoxDetailName, IBoxDetailWallpaper
         new(5, 0x2D000, 0x1D60), // Battle Video (Other Videos 3)
     ];
 
-    private void Initialize()
-    {
-        Version = GameVersion.HGSS;
-        GetSAVOffsets();
-    }
+    private void Initialize() => GetSAVOffsets();
 
     protected override Memory<byte> GetFinalData()
     {
@@ -77,6 +74,7 @@ public sealed class SAV4HGSS : SAV4, IBoxDetailName, IBoxDetailWallpaper
         OFS_Record = 0x4B3C;
         OFS_Chatter = 0x4E74;
         OFS_Groups = 0x440C;
+        OFS_GiftRibbons = 0x6890;
         Geonet = 0x8D44;
         Seal = 0x4E20;
 
@@ -176,11 +174,15 @@ public sealed class SAV4HGSS : SAV4, IBoxDetailName, IBoxDetailWallpaper
     }
     #endregion
 
-    protected override void SetPKM(PKM pk, bool isParty = false)
+    protected override EntityWriteChanges ConditionForSlot(PKM pk, bool isParty)
     {
-        base.SetPKM(pk, isParty);
-        if (!isParty)
-            ((PK4)pk).WalkingMood = 0;
+        var changes = base.ConditionForSlot(pk, isParty);
+        if (!isParty && pk is PK4 { WalkingMood: not 0 } pk4)
+        {
+            pk4.WalkingMood = 0;
+            changes |= EntityWriteChanges.FormOrMoodReset;
+        }
+        return changes;
     }
 
     public override PlayerBag4HGSS Inventory => new(this);
@@ -280,6 +282,8 @@ public sealed class SAV4HGSS : SAV4, IBoxDetailName, IBoxDetailWallpaper
         // clear remaining callers
         PokeGearClearAllCallers(index);
     }
+
+    public SafariZone4 Safari => new(GeneralBuffer.Slice(0xC13C, SafariZone4.SIZE)); // 0x5F8
 
     public Pokeathlon4 Pokeathlon => new(GeneralBuffer.Slice(0xD9D4, Pokeathlon4.SIZE)); // 0xB80
 

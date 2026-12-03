@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using static PKHeX.Core.EntityConverterResult;
-using static PKHeX.Core.GameVersion;
 
 namespace PKHeX.Core;
 
@@ -21,6 +20,8 @@ public static class EntityConverter
     /// </summary>
     public static EntityRejuvenationSetting RejuvenateHOME { get; set; } = EntityRejuvenationSetting.MissingDataHOME;
 
+    public static bool IsPreferredTransferVirtualHOME { get; set; }
+
     /// <summary>
     /// Post-conversion rejuvenation worker to restore lost values.
     /// </summary>
@@ -32,22 +33,9 @@ public static class EntityConverter
     public static IHomeStorage HOME { get; set; } = new HomeStorageFacade();
 
     /// <summary>
-    /// Default source game for trading from PK2 to PK7.
+    /// Responsible for converting a <see cref="PKM"/> to <see cref="PK7"/> via Bank's Transporter.
     /// </summary>
-    public static GameVersion VirtualConsoleSourceGen1
-    {
-        get;
-        set => field = (value is RD or BU or GN or YW) ? value : RD;
-    } = RD;
-
-    /// <summary>
-    /// Default source game for trading from PK2 to PK7.
-    /// </summary>
-    public static GameVersion VirtualConsoleSourceGen2
-    {
-        get;
-        set => field = (value is GD or SI or C) ? value : SI;
-    } = SI;
+    public static IBankStorage Bank { get; set; } = new BankStorageFacade();
 
     /// <summary>
     /// Retain the Met Date when transferring from Gen4 to Gen5.
@@ -164,7 +152,7 @@ public static class EntityConverter
         // Sequential
         PK1 pk1 => pk1.ConvertToPK2(),
         PK2 pk2 => pk2.ConvertToPK1(),
-        PK3 pk3 => pk3.ConvertToPK4(),
+        PK3 pk3 when !IsOnlyVC3(pk3, destType) => pk3.ConvertToPK4(),
         PK4 pk4 => pk4.ConvertToPK5(),
         PK5 pk5 => pk5.ConvertToPK6(),
         PK6 pk6 => pk6.ConvertToPK7(),
@@ -179,6 +167,24 @@ public static class EntityConverter
         _ => GetFinalResult(pk, destType, ref result),
     };
 
+    private static bool IsOnlyVC3(PK3 pk, Type destType)
+    {
+        // Only specific events are available on the Nintendo Switch Gen3 Virtual Console.
+        // If we're not transferring to HOME, then permit it through Gen4+ as a bypass.
+        var type = PKH.GetType(destType);
+        if (type == HomeGameDataFormat.None)
+            return false;
+
+        if (IsPreferredTransferVirtualHOME)
+            return true;
+
+        // Deoxys @ Birth Island(FireRed/ LeafGreen) -Never distributed in Japan during GBA Cart era. NX virtual console added for all.
+        if (pk is { Species: (int)Species.Deoxys, MetLocation: 200, Language: (int)LanguageID.Japanese })
+            return true;
+        // TODO HOME RSE -- Mew?
+        return false;
+    }
+
     private static bool TryConvertFromHOME(PKH pkh, Type destType, [NotNullWhen(true)] out PKM? result)
     {
         result = null;
@@ -190,19 +196,29 @@ public static class EntityConverter
 
     private static PKM? GetFinalResult(PKM pk, Type destType, ref EntityConverterResult result)
     {
-        // Every format can eventually feed into HOME. Don't bother checking current type.
-        var type = PKH.GetType(destType);
-        if (type is not HomeGameDataFormat.None)
+        // If we reach here, we need to convert via HOME.
+        // Must be reachable from HOME convert.
+        var dest = PKH.GetType(destType);
+        if (dest == HomeGameDataFormat.None)
         {
-            var pkh = HOME.GetEntity(pk);
-            var converted = pkh.ConvertToPKM(type);
-            if (converted is null)
-                result = IncompatibleSpecies;
-            return converted;
+            result = NoTransferRoute;
+            return null;
         }
 
-        result = NoTransferRoute;
-        return null;
+        // Check if the current format can actually enter HOME.
+        var srcType = pk.GetType();
+        var src = PKH.GetTypeFirstEntry(srcType);
+        if (src == HomeGameDataFormat.None)
+        {
+            result = NoTransferRoute;
+            return null;
+        }
+
+        var pkh = HOME.GetEntity(pk);
+        var converted = pkh.ConvertToPKM(dest);
+        if (converted is null)
+            result = IncompatibleSpecies;
+        return converted;
     }
 
     /// <summary>
